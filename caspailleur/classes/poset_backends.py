@@ -248,6 +248,7 @@ class BitLeqPosetBackend(PosetBackend):
 
     def direct_predecessors(self, element: int) -> set[int]:
         predecessors_to_process = bitarray(self._downsets[element])
+        predecessors_to_process[element] = False
         directs = set()
 
         closest_pred = element

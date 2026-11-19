@@ -23,12 +23,13 @@ class ClosureSystem(Generic[T]):
         return self._closure_func
 
     def closure(self, subset: set[T]) -> set[T]:
+        assert all(element in self.ground_set for element in subset)
         return self._closure_func(subset)
 
     def binclosure(self, subset: set[T]) -> set[T]:
         binclosure = set()
         for element in subset:
-            binclosure |= self.closure(element)
+            binclosure |= self.closure({element})
         return binclosure
 
     def __contains__(self, item: set[T]) -> bool:
@@ -38,12 +39,12 @@ class ClosureSystem(Generic[T]):
         if self.ground_set != other.ground_set:
             return False
 
-        return self.ground_set == other.ground_set and self.closure_lattice() == other.closure_lattice()
+        return self.ground_set == other.ground_set and self.lattice() == other.lattice()
 
     ################################################
     # Access all closed sets of the closure system #
     ################################################
-    def closure_iterator(self, use_tqdm: bool = True) -> Iterator[set[T]]:
+    def closure_iterator(self, use_tqdm: bool = False) -> Iterator[set[T]]:
         found_closures = set()
         for subset in tqdm(powerset(self.ground_set), disable=not use_tqdm, desc='Compute closures (bruteforce)',):
             closure = self.closure(subset)
@@ -52,11 +53,11 @@ class ClosureSystem(Generic[T]):
             found_closures.add(frozenset(closure))
             yield closure
 
-    def closure_set(self, use_tqdm=True) -> set[frozenset[T]]:
+    def closures(self, use_tqdm=False) -> set[frozenset[T]]:
         return set(map(frozenset, self.closure_iterator(use_tqdm=use_tqdm)))
 
-    def closure_lattice(self, use_tqdm=True) -> Poset[frozenset[T]]:
-        return Poset.from_subsets(self.closure_set(use_tqdm=use_tqdm), use_tqdm=use_tqdm)
+    def lattice(self, use_tqdm=False):# -> Poset[frozenset[T]]:
+        return Poset.from_subsets(self.closures(use_tqdm=use_tqdm), use_tqdm=use_tqdm)
 
 
     ###################################
@@ -82,4 +83,11 @@ class ClosureSystem(Generic[T]):
         max_binclosure_size = max(map(len, binclosures.values()))
         return (set(gen) for gen, binclosure in binclosures.items() if len(binclosure) == max_binclosure_size)
 
+    ##################
+    # Dunder methods #
+    ##################
+    def __iter__(self) -> Iterator[set[T]]:
+        return self.closure_iterator()
 
+    def __call__(self, subset: set[T]) -> set[T]:
+        return self.closure(subset)
