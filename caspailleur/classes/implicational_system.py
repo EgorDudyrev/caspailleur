@@ -192,17 +192,34 @@ class ImplicationalSystem:
 
 
     @classmethod
-    def from_context(cls, context: FormalContext, min_support: Union[int, float] = 0) -> Self:
+    def from_context(
+            cls, context: FormalContext, min_support: Union[int, float] = 0,
+            use_tqdm: bool = False,
+    ) -> Self:
         min_support = int(min_support * len(context.objects)) if 0 < min_support < 1 else min_support
-        obj_order, attrs_order = list(context.objects), list(context.attributes)
-        intents_ba = list_intents_via_LCM(context.to_itemsets_ba(attributes_order=attrs_order), min_supp=min_support)
-        keys_ba = list_keys(intents_ba)
-        proper_premises_iterator = iter_proper_premises_via_keys(intents_ba, keys_ba)
-        impsys = cls(implications={
-            frozenset([attrs_order[m] for m in p.search(True)]):
-                {attrs_order[m] for m in intents_ba[i].search(True)}
-            for p, i in proper_premises_iterator}, attributes_list=attrs_order, backend_class='VerticalWild')
-        return impsys
+
+        attributes = list(context.attributes)
+        attr_extents = context.to_attribute_extents_ba(attributes_order=list(attributes))
+        def closure_func(description):
+            extent = attr_extents[0] | ~attr_extents[0]
+            for i in description:
+                extent = extent & attr_extents[i]
+            return {i for i, aextent in enumerate(attr_extents) if basubset(extent, aextent)}
+
+        def support_constraint(description):
+            if min_support == 0: return True
+            extent = attr_extents[0] | ~attr_extents[0]
+            for i in description:
+                extent = extent & attr_extents[i]
+            return extent.count() >= min_support
+        #closure_func = context.attribute_closure
+
+        ppremises_iterator = tqdm(iter_proper_premises_for_closure(
+            set(range(len(attributes))), closure_func, antimonotone_constraint_func=support_constraint),
+                                  disable=not use_tqdm, desc='Mine proper premises')
+        implications = {frozenset(map(attributes.__getitem__, ppremise)): frozenset(map(attributes.__getitem__, closure_func(ppremise)))
+                        for ppremise in ppremises_iterator}
+        return cls(implications, attributes_list=list(context.attributes))
 
     def union(self, other: Self) -> Self:
         copy = self.copy()
@@ -413,3 +430,16 @@ class ImplicationalSystem:
             extremes[i+1:] = [other for other in extremes[i+1:] if other not in attr_closures[attr]]
         return frozenset(extremes)
 
+
+    def print_implications(self, attributes_order: list[str] = None, n_first: int = None, premise_priority: Callable[[set[TAttribute]], Number] = None):
+        attributes_order = self._attributes_order if attributes_order is None else attributes_order
+        n_first = len(self.implications) if n_first is None else n_first
+
+        premises = list(self.implications) if premise_priority is None else sorted(self.implications, key=premise_priority, reverse=True)
+        for premise in premises[:n_first]:
+            conclusion = self.implications[premise]
+            print(', '.join(sorted(premise, key=attributes_order.index)), '=>',
+                  ', '.join(sorted(conclusion, key=attributes_order.index)))
+
+    def __deepcopy__(self, memo):
+        return ImplicationalSystem(self.implications, backend_class=self.backend.__class__, attributes_list=list(self._attributes_order))

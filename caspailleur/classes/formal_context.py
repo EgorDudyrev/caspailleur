@@ -214,3 +214,10 @@ class FormalContext:
 
         self.objects.remove(object_)
         self.incidence -= {(object_, m) for m in self.intent({object_})}
+
+    def support(self, description: set[TAttribute] = None) -> int:
+        description = set() if description is None else description
+        return len(self.extent(description))
+
+    def frequency(self, description: set[TAttribute] = None) -> float:
+        return self.support(description)/len(self.objects)
