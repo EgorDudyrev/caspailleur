@@ -193,7 +193,15 @@ class ImplicationalSystemBackend(ABC):
                 yield descr
                 continue
 
-            queue.extend([descr_idxs+(i,) for i in range(max(descr_idxs)+1, len(attributes))])
+            #queue.extend([descr_idxs+(i,) for i in range(max(descr_idxs)+1, len(attributes))])
+            downset = set()
+            for attr in descr:
+                downset |= attr_closures[attr]
+            queue.extend([
+                descr_idxs + (i,)
+                for i in range(max(descr_idxs) + 1, len(attributes))
+                if attributes[i] not in downset
+            ])
 
     def canonical_generators(self, closure: set[int]) -> Iterable[set[int]]:
         for mingen in self.minimal_generators(closure):
@@ -220,7 +228,7 @@ class ImplicationalSystemBackend(ABC):
         return (mingen for mingen in mingens)
 
     def shortmax_generators(self, closure: set[int]) -> Iterable[set[int]]:
-        shortgens = list(map(frozenset, self.minimal_generators(closure)))
+        shortgens = list(map(frozenset, self.shortest_generators(closure)))
         binclosures = {shortgen: self.saturate_binary(shortgen) for shortgen in shortgens}
         shortgens = sorted(shortgens, key=lambda mingen: len(binclosures[mingen]), reverse=True)
         i = 0

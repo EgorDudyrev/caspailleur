@@ -1,6 +1,11 @@
+import warnings
 from collections.abc import Iterable
+from copy import deepcopy
 from functools import reduce
+from numbers import Number
 from typing import Literal, Union, overload, Callable, Self, Optional
+
+from bitarray.util import subset as basubset
 
 from tqdm.auto import tqdm
 
@@ -372,9 +377,23 @@ class ImplicationalSystem:
                 if ppintent != conclusion:
                     pdg.add(ppintent, conclusion)
 
-            return ImplicationalSystem(
-                {frozenset(background_system.concise_generator(p)): background_system.concise_generator(c) - p
+            return ImplicationalSystem({
+                #frozenset(background_system.concise_generator(p)): background_system.concise_generator(c) - p
+                frozenset(background_system.concise_generator_fix(p)): background_system.concise_generator_fix(c) - p
                  for p, c in tqdm(pdg.implications.items(), desc='turn concise')},
                 attributes_list=list(self._attributes_order))
 
         raise ValueError('Unknown basis')
+
+    def concise_generator_fix(self, closure: set[TAttribute]) -> frozenset[TAttribute]:
+        attr_closures = {m: self.saturate([m]) for m in closure}
+        warnings.warn('Dont use this in production')
+
+        extremes = sorted(closure, key=lambda attr: len(attr_closures[attr]), reverse=True)
+        for i in range(len(extremes)):
+            if i >= len(extremes): break
+
+            attr = extremes[i]
+            extremes[i+1:] = [other for other in extremes[i+1:] if other not in attr_closures[attr]]
+        return frozenset(extremes)
+

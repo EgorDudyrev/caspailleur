@@ -456,3 +456,26 @@ def iter_proper_premises_for_closure(attributes: set[T], closure_func: Callable[
         if len(closure) == len(ground_set): continue
         minidx = min(map(ground_set.index, key_cand))
         stack.extend((key_cand | {ground_set[i]} for i in reversed(range(minidx))))
+
+
+def iter_shortgens_for_closure(attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]]) -> Iterator[frozenset[T]]:
+    attr_closures = {attr: set(closure_func([attr])) for attr in attributes}
+
+    attributes = sorted(attributes, key=lambda attr: len(attr_closures[attr]), reverse=True)
+    shortgens_size_per_closure : dict[frozenset[T], int] = {frozenset(): 0}
+    yield frozenset()
+    queue: deque[tuple[int, ...]] = deque([(i,) for i in range(len(attributes))])
+    while queue:
+        descr_idxs = queue.popleft()
+        descr = {attributes[i] for i in descr_idxs}
+        descr_closure = frozenset(closure_func(descr))
+
+        if descr_closure in shortgens_size_per_closure and shortgens_size_per_closure[descr_closure] < len(descr):
+            continue
+
+        if descr_closure not in shortgens_size_per_closure:
+            shortgens_size_per_closure[descr_closure] = len(descr)
+
+        yield frozenset(descr)
+
+        queue.extend([descr_idxs + (i,) for i in range(max(descr_idxs) + 1, len(attributes))])
