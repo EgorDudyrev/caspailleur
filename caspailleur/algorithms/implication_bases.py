@@ -1,3 +1,4 @@
+from collections import deque
 from collections.abc import Callable, Hashable
 from functools import reduce
 from typing import List, Dict, Tuple, Iterator, Iterable, TypeVar, Protocol, Generator, Optional
@@ -439,14 +440,22 @@ def naive_closure_iterator(elements: set[T], closure_func: Callable[[T], bool]) 
     return (subset_ for subset_ in map(set, powerset(elements)) if closure_func(subset_) == subset_)
 
 
-def iter_proper_premises_for_closure(attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]]) -> Iterator[frozenset[T]]:
-    ground_set = sorted(attributes, key=lambda m: len(closure_func({m})))
+def iter_proper_premises_for_closure(
+        attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]],
+        antimonotone_constraint_func: Callable[[Iterable[T]], bool] = None,
+) -> Iterator[frozenset[T]]:
+    ground_set = sorted(attributes, key=lambda m: len(set(closure_func({m}))))
     keys = {frozenset()}
+    if closure_func(set()) != set():
+        yield frozenset()
     stack = [frozenset([m]) for m in ground_set][::-1]
     while stack:
         key_cand = stack.pop()
         closure = frozenset(closure_func(key_cand))
         if any(key_cand - {m} not in keys or frozenset(closure_func(key_cand - {m})) == closure for m in key_cand):
+            continue
+
+        if antimonotone_constraint_func is not None and not antimonotone_constraint_func(key_cand):
             continue
 
         keys.add(key_cand)
