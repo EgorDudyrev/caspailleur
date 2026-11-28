@@ -34,6 +34,7 @@ def register_implicational_backend(key: str):
 
 class ImplicationalSystemBackend(ABC):
     def __init__(self, implications: dict[frozenset[int], set[int]]):
+        self._n_attributes = 0
         self.implications = implications
 
     @property
@@ -83,11 +84,11 @@ class ImplicationalSystemBackend(ABC):
 
     @abstractmethod
     def add_attribute(self):
-        pass
+        self._n_attributes += 1
 
     @abstractmethod
     def remove_attribute(self, index: int):
-        pass
+        self._n_attributes -= 1
 
     def __call__(self, description: set[int]) -> set[int]:
         return self.saturate(description)
@@ -103,6 +104,7 @@ class ImplicationalSystemBackend(ABC):
 
     @property
     def base_set_len(self) -> int:
+        return self._n_attributes
         return max(max(premise | conclusion, default=0) for premise, conclusion in self.implications.items()) + 1
 
     def iterate_closures(
@@ -269,7 +271,7 @@ class NaiveImplicationalSystemBackend(ImplicationalSystemBackend):
         self._implications.clear()
 
     def add_attribute(self):
-        pass
+        super().add_attribute()
 
     def remove_attribute(self, index: int):
         assert all(index not in premise | conclusion for premise, conclusion in self._implications.items())
@@ -278,6 +280,7 @@ class NaiveImplicationalSystemBackend(ImplicationalSystemBackend):
 
         self._implications = {frozenset(pop_index(premise)): set(pop_index(conclusion))
                               for premise, conclusion in self._implications.items()}
+        super().remove_attribute(index)
 
 
 
@@ -322,11 +325,13 @@ class VerticalWildImplicationalSystemBackend(ImplicationalSystemBackend):
         return index_options.index(True)
 
     def add_attribute(self) -> None:
+        super().add_attribute()
         self._vertical_premises.append(bazeros(len(self)))
         for conclusion in self._conclusions:
             conclusion.append(False)
 
     def remove_attribute(self, index: int) -> None:
+        super().remove_attribute(index)
         self._vertical_premises.pop(index)
         for conclusion in self._conclusions:
             conclusion.pop(index)
@@ -409,11 +414,13 @@ class BitBinaryImplicationalSystemBackend(ImplicationalSystemBackend):
         return premise_ba.index(True)
 
     def add_attribute(self) -> None:
+        super().add_attribute()
         self._conclusions_per_attribute.append(bazeros(len(self)))
         for conclusion in self._conclusions_per_attribute:
             conclusion.append(False)
 
     def remove_attribute(self, index: int) -> None:
+        super().remove_attribute(index)
         self._conclusions_per_attribute.pop(index)
         for conclusion in self._conclusions_per_attribute:
             conclusion.pop(index)
