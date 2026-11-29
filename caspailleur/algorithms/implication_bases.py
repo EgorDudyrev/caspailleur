@@ -443,28 +443,34 @@ def naive_closure_iterator(elements: set[T], closure_func: Callable[[T], bool]) 
 def iter_proper_premises_for_closure(
         attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]],
         antimonotone_constraint_func: Callable[[Iterable[T]], bool] = None,
-) -> Iterator[frozenset[T]]:
+) -> Iterator[tuple[frozenset[T], set[T]]]:
     ground_set = sorted(attributes, key=lambda m: len(set(closure_func({m}))))
-    keys = {frozenset()}
-    if closure_func(set()) != set():
-        yield frozenset()
-    stack = [frozenset([m]) for m in ground_set][::-1]
+
+    keys_closures: dict = {frozenset(): set(closure_func(set()))}
+    if keys_closures[frozenset()] != set():
+        yield frozenset(), keys_closures[frozenset()]
+
+    stack = [(i,) for i in reversed(range(len(ground_set)))]  # [(m,) for m in ground_set][::-1]
     while stack:
-        key_cand = stack.pop()
+        key_cand_idxs = stack.pop()
+        key_cand = frozenset({ground_set[i] for i in key_cand_idxs})
         closure = frozenset(closure_func(key_cand))
-        if any(key_cand - {m} not in keys or frozenset(closure_func(key_cand - {m})) == closure for m in key_cand):
+        if any(key_cand - {m} not in keys_closures or keys_closures[key_cand - {m}] == closure for m in key_cand):
             continue
 
-        if antimonotone_constraint_func is not None and not antimonotone_constraint_func(key_cand):
-            continue
+        keys_closures[key_cand] = closure
+        saturated_premise = set(key_cand)
+        for m in key_cand:
+            saturated_premise |= keys_closures[key_cand-{m}]
 
-        keys.add(key_cand)
-        if reduce(frozenset.union, (closure_func(key_cand - {m}) for m in key_cand), key_cand) != closure:
-            yield key_cand
+        is_constrained = antimonotone_constraint_func is not None and not antimonotone_constraint_func(key_cand)
+        if saturated_premise != closure:
+            yield key_cand, closure if not is_constrained else attributes
 
-        if len(closure) == len(ground_set): continue
-        minidx = min(map(ground_set.index, key_cand))
-        stack.extend((key_cand | {ground_set[i]} for i in reversed(range(minidx))))
+        if is_constrained or len(closure) == len(ground_set): continue
+        minidx = key_cand_idxs[-1]  # min(map(ground_set.index, key_cand))
+        to_add = list((i for i in reversed(range(minidx)) if ground_set[i] not in closure))
+        stack.extend((key_cand_idxs + (i,) for i in to_add))
 
 
 def iter_shortgens_for_closure(attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]]) -> Iterator[frozenset[T]]:
