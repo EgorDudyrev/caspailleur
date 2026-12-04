@@ -27,6 +27,9 @@ class FormalContext:
         self.attributes = attributes if attributes is not None else set()
         self.incidence = incidence if incidence is not None else set()
 
+    #####################################################
+    # Basic mathematical operations on a Formal Context #
+    #####################################################
     def extent(self, description: set[TAttribute]) -> set[TObject]:
         description = description if isinstance(description, set) else set(description)
         return {g for g in self.objects if all((g, m) in self.incidence for m in description)}
@@ -34,6 +37,27 @@ class FormalContext:
     def intent(self, objects: set[TObject]) -> set[TAttribute]:
         objects = objects if isinstance(objects, set) else set(objects)
         return {m for m in self.attributes if all((g, m) in self.incidence for g in objects)}
+
+    def attribute_closure(self, attributes: Iterable[TAttribute]) -> set[TAttribute]:
+        return self.intent(self.extent(attributes))
+
+    def object_closure(self, objects: Iterable[TObject]) -> set[TObject]:
+        return self.extent(self.intent(objects))
+
+    def project(self, attributes: Iterable[TAttribute]) -> Self:
+        attributes = set(attributes)
+        assert attributes <= self.attributes
+
+        return self.__class__(self.objects, attributes, {(g, m) for g, m in self.incidence if m in attributes})
+
+    def projection_chain(self, attributes_order: list[TAttribute] = None) -> Iterator[Self]:
+        attributes_order = list(self.attributes) if attributes_order is None else attributes_order
+        projection_chain = (self.project(attributes_order[:i]) for i in range(len(attributes_order)))
+        return projection_chain
+
+    ##########################
+    # Input/output interface #
+    ##########################
 
     @classmethod
     def from_pandas(cls, df: pd.DataFrame) -> Self:
@@ -127,34 +151,13 @@ class FormalContext:
     def write_cxt(self, file: TextIO):
         return io.write_cxt(self.to_pandas(), file)
 
-    def project(self, attributes: Iterable[TAttribute]) -> Self:
-        attributes = set(attributes)
-        assert attributes <= self.attributes
 
-        return self.__class__(self.objects, attributes, {(g, m) for g, m in self.incidence if m in attributes})
-
-    def projection_chain(self, attributes_order: list[TAttribute] = None) -> Iterator[Self]:
-        attributes_order = list(self.attributes) if attributes_order is None else attributes_order
-        projection_chain = (self.project(attributes_order[:i]) for i in range(len(attributes_order)))
-        return projection_chain
-
+    ########################
+    # Functions for mining #
+    ########################
     def iterate_descriptions(self, attribute_order: list[TAttribute] = None) -> Iterator[set[TAttribute]]:
         attribute_order = list(self.attributes) if attribute_order is None else attribute_order
         return powerset(attribute_order)
-
-    def __iter__(self) -> Iterator[set[TAttribute]]:
-        return self.iterate_descriptions()
-
-    @property
-    def T(self) -> Self:
-        """Transpose the context: change objects to attributes and vice versa"""
-        return self.__class__(self.attributes, self.objects, {pair[::-1] for pair in self.incidence})
-
-    def attribute_closure(self, attributes: Iterable[TAttribute]) -> set[TAttribute]:
-        return self.intent(self.extent(attributes))
-
-    def object_closure(self, objects: Iterable[TObject]) -> set[TObject]:
-        return self.extent(self.intent(objects))
 
     def iterate_attribute_closures(
             self,
@@ -175,19 +178,11 @@ class FormalContext:
         )
         return iterator
 
-    def inverse(self):
-        return self.__class__(
-            self.objects, self.attributes,
-            {(g, m) for g in self.objects for m in self.attributes if (g, m) not in self.incidence}
-        )
-
-    def union(self, other: Self) -> Self:
-        return self.__class__(frozenset(self.objects|other.objects), frozenset(self.attributes|other.attributes), frozenset(self.incidence|other.incidence))
-
-    def __or__(self, other: Self) -> Self:
-        return self.union(other)
-
+    #####################
+    # Data manipulation #
+    #####################
     def add_attribute(self, attribute: TAttribute, extent: set[TObject] = None):
+        """Add new `attribute` to the context together with its `extent` (default extent is empty)"""
         extent = set() if extent is None else extent
         if attribute in self.attributes:
             assert self.extent({attribute}) == extent, f'Proposed attribute `{attribute}` already exists and has a different extent'
@@ -196,12 +191,14 @@ class FormalContext:
         self.incidence |= {(g, attribute) for g in extent}
 
     def remove_attribute(self, attribute: TAttribute):
+        """Remove `attribute` from the context together with all its incidence relations"""
         assert attribute in self.attributes, f'Proposed attribute `{attribute}` does not exist'
 
         self.attributes.remove(attribute)
         self.incidence -= {(g, attribute) for g in self.extent({attribute})}
 
     def add_object(self, object_: TObject, intent: set[TAttribute] = None):
+        """Add new `object_` to the context together with its `intent` (default intent is empty)"""
         intent = set() if intent is None else intent
         if object_ in self.objects:
             assert self.intent({object_}) == intent, f'Proposed object `{object_}` already exists and has a different intent'
@@ -210,11 +207,68 @@ class FormalContext:
         self.incidence |= {(m, object_) for m in intent}
 
     def remove_object(self, object_: TObject):
+        """Remove `object_` from the context together with all its incidence relations"""
         assert object_ in self.objects, f'Proposed object `{object_}` does not exist'
 
         self.objects.remove(object_)
         self.incidence -= {(object_, m) for m in self.intent({object_})}
 
+
+    ########################
+    # Context manipulation #
+    ########################
+    def transpose(self) -> Self:
+        """Transpose the context: change objects to attributes and vice versa
+
+        A synonym for `self.T` and `self.dual()`.
+        """
+        return self.__class__(self.attributes, self.objects, {reversed(pair) for pair in self.incidence})
+
+    @property
+    def T(self) -> Self:
+        """Transpose the context: change objects to attributes and vice versa
+
+        A synonym for `self.dual()` and `self.transpose()`.
+        """
+        return self.transpose()
+
+    def dual(self) -> Self:
+        """Dual context: replace the context with objects changed for attributes and vice versa
+
+        A synonym for `self.transpose()` and `self.T`.
+
+        Source: B. Ganter, R. Wille, Formal Concept Analysis: Mathematical Foundations (2024), Springer Nature Switzerland
+        """
+        return self.transpose()
+
+    def complement(self) -> Self:
+        """Complement the context: replace every cross with empty space and vice versa.
+
+        In other words, replace every attribute by its negation
+
+        Source: B. Ganter, R. Wille, Formal Concept Analysis: Mathematical Foundations (2024), Springer Nature Switzerland
+        """
+        return self.__class__(
+            self.objects, self.attributes,
+            {(g, m) for g in self.objects for m in self.attributes if (g, m) not in self.incidence}
+        )
+
+    def __neg__(self) -> Self:
+        return self.complement()
+
+    def union(self, other: Self) -> Self:
+        return self.__class__(
+            frozenset(self.objects | other.objects), frozenset(self.attributes | other.attributes),
+            frozenset(self.incidence | other.incidence)
+        )
+
+    def __or__(self, other: Self) -> Self:
+        return self.union(other)
+
+
+    ############################
+    # Frequently used measures #
+    ############################
     def support(self, description: set[TAttribute] = None) -> int:
         description = set() if description is None else description
         return len(self.extent(description))
