@@ -1,11 +1,14 @@
-from collections.abc import Iterable
-from functools import reduce
+import warnings
+from collections.abc import Iterable, Iterator
+from copy import deepcopy
+from numbers import Number
 from typing import Literal, Union, overload, Callable, Self, Optional
+
+from bitarray.util import subset as basubset
 
 from tqdm.auto import tqdm
 
-from caspailleur.algorithms.implication_bases import iter_proper_premises_via_keys, iter_proper_premises_for_closure
-from caspailleur.algorithms.mine_equivalence_classes import list_intents_via_LCM, list_keys
+from caspailleur.algorithms.implication_bases import iter_proper_premises_for_closure
 from caspailleur.classes.formal_context import TAttribute, FormalContext
 from caspailleur.classes.implicational_backends import ImplicationalSystemBackend
 from caspailleur.registries import IMPLICATIONAL_BACKEND_REGISTRY, CLOSURE_ITERATOR_REGISTRY
@@ -187,20 +190,37 @@ class ImplicationalSystem:
 
 
     @classmethod
-    def from_context(cls, context: FormalContext, min_support: Union[int, float] = 0) -> Self:
+    def from_context(
+            cls, context: FormalContext, min_support: Union[int, float] = 0,
+            use_tqdm: bool = False,
+    ) -> Self:
         min_support = int(min_support * len(context.objects)) if 0 < min_support < 1 else min_support
-        obj_order, attrs_order = list(context.objects), list(context.attributes)
-        intents_ba = list_intents_via_LCM(context.to_itemsets_ba(attributes_order=attrs_order), min_supp=min_support)
-        keys_ba = list_keys(intents_ba)
-        proper_premises_iterator = iter_proper_premises_via_keys(intents_ba, keys_ba)
-        impsys = cls(implications={
-            frozenset([attrs_order[m] for m in p.search(True)]):
-                {attrs_order[m] for m in intents_ba[i].search(True)}
-            for p, i in proper_premises_iterator}, attributes_list=attrs_order, backend_class='VerticalWild')
-        return impsys
+
+        attributes = list(context.attributes)
+        attr_extents = context.to_attribute_extents_ba(attributes_order=list(attributes))
+        def closure_func(description):
+            extent = attr_extents[0] | ~attr_extents[0]
+            for i in description:
+                extent = extent & attr_extents[i]
+            return {i for i, aextent in enumerate(attr_extents) if basubset(extent, aextent)}
+
+        def support_constraint(description):
+            if min_support == 0: return True
+            extent = attr_extents[0] | ~attr_extents[0]
+            for i in description:
+                extent = extent & attr_extents[i]
+            return extent.count() >= min_support
+
+        impls_iterator = tqdm(iter_proper_premises_for_closure(
+            set(range(len(attributes))), closure_func, antimonotone_constraint_func=support_constraint),
+                                  disable=not use_tqdm, desc='Mine proper premises')
+        implications = {frozenset(map(attributes.__getitem__, ppremise)):
+                            frozenset(map(attributes.__getitem__, conclusion - ppremise))
+                        for ppremise, conclusion in impls_iterator}
+        return cls(implications, attributes_list=list(context.attributes))
 
     def union(self, other: Self) -> Self:
-        copy = self.copy()
+        copy = deepcopy(self)
         for p, c in other.implications.items():
             copy.add(p, c)
         return copy
@@ -292,19 +312,25 @@ class ImplicationalSystem:
     def change_basis(
             self,
             basis_name: Literal['Proper Premise', 'ACDUB', 'Pseudo Intent', 'Proper Pattern Premise', 'Pattern ACDUB', 'Pseudo Pattern Intent'],
-            background_system: "ConciseImplicationalSystem" = None) -> Self:
+            background_system: "ConciseImplicationalSystem" = None,
+            use_tqdm: bool = False
+    ) -> Self:
         if basis_name == 'Proper Premise':
-            pp_iterator = iter_proper_premises_for_closure(set(self.base_set), self.saturate)
+            impls_iterator = list(tqdm(iter_proper_premises_for_closure(
+                set(range(self.backend.base_set_len)), self.backend.saturate),
+                disable=not use_tqdm, desc='Mine proper premises'
+            ))
             return self.__class__(
-                {p: self.saturate(p) - p for p in pp_iterator},
-                backend_class=self.backend, attributes_list=list(self._attributes_order)
+                {frozenset(self._idxs2attrs(p)): set(self._idxs2attrs(q - p))
+                 for p, q in impls_iterator},
+                backend_class=self.backend.__class__, attributes_list=list(self._attributes_order)
             )
 
         if basis_name == 'ACDUB':
-            pp_basis = self.change_basis('Proper Premise')
+            pp_basis = self.change_basis('Proper Premise', use_tqdm=use_tqdm)
 
             cduab_basis = ImplicationalSystem(attributes_list=list(pp_basis._attributes_order))
-            for premise, conclusion in pp_basis.implications.items():
+            for premise, conclusion in tqdm(pp_basis.implications.items(), total=len(pp_basis), disable=not use_tqdm, desc='Reduce conclusions'):
                 subpremises = [premise - {m} for m in premise]
                 for m in conclusion:
                     if not any(m in self.saturate(subpremise) for subpremise in subpremises):
@@ -312,69 +338,113 @@ class ImplicationalSystem:
             return cduab_basis
 
         if basis_name == 'Pseudo Intent':
-            pseudo_intents = set()
-            for premise, conclusion in self.implications.items():
-                sub_system = ImplicationalSystem(
-                    {p: c for p, c in self.implications.items() if c < conclusion},
-                    attributes_list=list(self.base_set)
-                )
-                pi = frozenset(sub_system.saturate(premise))
-                if pi != conclusion:
-                    pseudo_intents.add(pi)
-            return ImplicationalSystem({pi: self.saturate(pi) - pi for pi in pseudo_intents},
-                                       attributes_list=list(self._attributes_order))
+            pibase = self.saturate_conclusions()
+            for premise, full_conclusion in tqdm(list(pibase.implications.items()), disable=not use_tqdm, desc='Find pseudo intents'):
+                pibase.remove(premise, full_conclusion)
+                saturated = pibase.saturate(premise)
+                if saturated != full_conclusion:
+                    pibase.add(saturated, full_conclusion)
+            return pibase.remove_trivial_implications()
 
         if basis_name == 'Proper Pattern Premise':
-            pp_basis = self.change_basis('Proper Premise')
-            # assert background_system.is_concise_geometry()
-            pattern_implications = dict()
-            for premise, conclusion in tqdm(pp_basis.implications.items(), desc='filter background'):
-                conclusion = conclusion | premise
-                assert background_system.saturate(conclusion) == conclusion, \
-                    f"{premise=} {conclusion=} {background_system.saturate(conclusion)-conclusion=}"
-                premise_bsat = background_system.saturate(premise)
-                subclosure = background_system.saturate(
-                    reduce(set.union, [self.saturate(premise_bsat - {m}) for m in premise], premise_bsat))
-                if subclosure == conclusion:
-                    continue
+            common_basis = self | background_system
+            pp_basis = self.change_basis('Proper Premise', use_tqdm=use_tqdm).saturate_conclusions()
+            ppp_base = ImplicationalSystem(attributes_list=list(common_basis._attributes_order))
 
-                pattern_implications[frozenset(premise_bsat)] = conclusion
-
+            for premise, conclusion_full in tqdm(pp_basis.implications.items(), disable=not use_tqdm, desc='Filter background'):
+                saturated_premise = background_system.saturate(premise)
+                for m in list(saturated_premise):
+                    saturated_premise |= ppp_base.saturate(premise - {m})
+                if saturated_premise != conclusion_full:
+                    ppp_base.add(premise, conclusion_full)
             return ImplicationalSystem(
-                {frozenset(background_system.concise_generator(p)): background_system.concise_generator(c) - p
-                 for p, c in tqdm(pattern_implications.items(), desc='turn concise')},
+                {frozenset(background_system.concise_generator_fix(p)): background_system.concise_generator_fix(c) - background_system.saturate(p)
+                 for p, c in tqdm(ppp_base.implications.items(), desc='turn concise')},
                 attributes_list=list(self._attributes_order))
 
         if basis_name == 'Pattern ACDUB':
-            cduab = self.change_basis('ACDUB')
-            pattern_implications = dict()
-            for premise, conclusion in tqdm(cduab.implications.items(), desc='filter background'):
-                premise_bsat = background_system.saturate(premise)
-                subclosure = background_system.saturate(
-                    reduce(set.union, [self.saturate(premise_bsat - {m}) for m in premise], premise_bsat))
-                conclusion_bits = set(conclusion) - set(subclosure)
-                if conclusion_bits:
-                    pattern_implications[frozenset(premise_bsat)] = background_system.saturate(conclusion_bits)
+            common_basis = self | background_system
+            acdub = self.change_basis('ACDUB', use_tqdm=use_tqdm)
+
+            pacdub = ImplicationalSystem(attributes_list=list(common_basis._attributes_order))
+            for premise in tqdm(sorted(acdub.implications, key=len), disable=not use_tqdm, desc='filter background'):
+                conclusion = acdub.implications[premise]
+                saturated = background_system.saturate(premise)
+                for m in list(saturated):
+                    saturated |= pacdub.saturate(premise - {m})
+                if conclusion - saturated:
+                    pacdub.add(premise, conclusion-saturated)
 
             return ImplicationalSystem(
-                {frozenset(background_system.concise_generator(p)): background_system.concise_generator(c) - p
-                 for p, c in tqdm(pattern_implications.items(), desc='turn concise')},
-                attributes_list=list(self._attributes_order))
+                {frozenset(background_system.concise_generator_fix(p)): background_system.concise_generator_fix(c) - background_system.saturate(p)
+                 for p, c in tqdm(pacdub.implications.items(), desc='turn concise')},
+                attributes_list=list(pacdub._attributes_order))
 
         if basis_name == 'Pseudo Pattern Intent':
-            dg = self.change_basis('Pseudo Intent')
-            pdg = ImplicationalSystem(attributes_list=list(self._attributes_order))
-            pseudo_intents = sorted(dg.implications,
-                                    key=lambda pi: (len(dg.saturate(pi)), len(background_system.saturate(pi))))
-            for pintent in pseudo_intents:
-                conclusion = dg.saturate(pintent)
-                ppintent = pdg.saturate(background_system.saturate(pintent))
-                if ppintent != conclusion:
-                    pdg.add(ppintent, conclusion)
+            common_basis = self | background_system
+            dg = self.change_basis('Pseudo Intent', use_tqdm=use_tqdm)
 
-            return ImplicationalSystem(
-                {frozenset(background_system.concise_generator(p)): background_system.concise_generator(c) - p
-                 for p, c in tqdm(pdg.implications.items(), desc='turn concise')},
+            pdg = ImplicationalSystem(dg.implications, attributes_list=common_basis._attributes_order)
+            for premise, conclusion in tqdm(list(pdg.implications.items()), desc='filter background', disable=not use_tqdm):
+                pdg.remove(premise, conclusion)
+                full_conclusion = common_basis.saturate(conclusion)
+                saturated = pdg.saturate(background_system.saturate(premise))
+                if saturated != full_conclusion:
+                    pdg.add(saturated, full_conclusion)
+
+            return ImplicationalSystem({
+                frozenset(background_system.concise_generator_fix(p)): background_system.concise_generator_fix(c) - background_system.saturate(p)
+                 for p, c in tqdm(pdg.implications.items(), desc='turn concise', disable=not use_tqdm)},
                 attributes_list=list(self._attributes_order))
 
         raise ValueError('Unknown basis')
+
+    def saturate_conclusions(self) -> Self:
+        return ImplicationalSystem({p: self.saturate(p) for p in self.implications}, attributes_list=list(self._attributes_order))
+
+    def remove_trivial_implications(self) -> Self:
+        "I.e. remove all implications of the form: P => Q"
+        return ImplicationalSystem({p: q-p for p, q in self.implications.items()}, attributes_list=list(self._attributes_order))
+
+    def concise_generator_fix(self, closure: set[TAttribute]) -> frozenset[TAttribute]:
+        attr_closures = {m: self.saturate([m]) for m in closure}
+        warnings.warn('Dont use this in production')
+
+        extremes = sorted(closure, key=lambda attr: len(attr_closures[attr]), reverse=True)
+        for i in range(len(extremes)):
+            if i >= len(extremes): break
+
+            attr = extremes[i]
+            extremes[i+1:] = [other for other in extremes[i+1:] if other not in attr_closures[attr]]
+        return frozenset(extremes)
+
+
+    def print_implications(self, attributes_order: list[str] = None, n_first: int = None, premise_priority: Callable[[set[TAttribute]], Number] = None):
+        attributes_order = self._attributes_order if attributes_order is None else attributes_order
+        n_first = len(self.implications) if n_first is None else n_first
+
+        premises = list(self.implications) if premise_priority is None else sorted(self.implications, key=premise_priority, reverse=True)
+        for premise in premises[:n_first]:
+            conclusion = self.implications[premise]
+            print(', '.join(sorted(premise, key=attributes_order.index)), '=>',
+                  ', '.join(sorted(conclusion, key=attributes_order.index)))
+
+    def __deepcopy__(self, memo):
+        return ImplicationalSystem({p: q for p, q in self.implications.items()}, backend_class=self.backend.__class__, attributes_list=list(self._attributes_order))
+
+    def __iter__(self) -> Iterator[tuple[set[TAttribute], set[TAttribute]]]:
+        return ((set(p), set(q)) for p, q in self.implications.items())
+
+
+    def __eq__(self, other):
+        if not all(q <= self.saturate(p) for p, q in other.implications.items()):
+            return False
+        if not all(q <= other.saturate(p) for p, q in self.implications.items()):
+            return False
+        return True
+
+    def project(self, attributes: set[TAttribute]) -> Self:
+        return ImplicationalSystem({
+            p & attributes: q & attributes
+            for p, q in self.saturate_conclusions().implications.items()
+            if p == set() or p & attributes})

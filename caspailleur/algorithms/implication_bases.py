@@ -1,3 +1,4 @@
+from collections import deque
 from collections.abc import Callable, Hashable
 from functools import reduce
 from typing import List, Dict, Tuple, Iterator, Iterable, TypeVar, Protocol, Generator, Optional
@@ -439,20 +440,57 @@ def naive_closure_iterator(elements: set[T], closure_func: Callable[[T], bool]) 
     return (subset_ for subset_ in map(set, powerset(elements)) if closure_func(subset_) == subset_)
 
 
-def iter_proper_premises_for_closure(attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]]) -> Iterator[frozenset[T]]:
-    ground_set = sorted(attributes, key=lambda m: len(closure_func({m})))
-    keys = {frozenset()}
-    stack = [frozenset([m]) for m in ground_set][::-1]
+def iter_proper_premises_for_closure(
+        attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]],
+        antimonotone_constraint_func: Callable[[Iterable[T]], bool] = None,
+) -> Iterator[tuple[frozenset[T], set[T]]]:
+    ground_set = sorted(attributes, key=lambda m: len(set(closure_func({m}))))
+
+    keys_closures: dict = {frozenset(): set(closure_func(set()))}
+    if keys_closures[frozenset()] != set():
+        yield frozenset(), keys_closures[frozenset()]
+
+    stack = [(i,) for i in reversed(range(len(ground_set)))]  # [(m,) for m in ground_set][::-1]
     while stack:
-        key_cand = stack.pop()
+        key_cand_idxs = stack.pop()
+        key_cand = frozenset({ground_set[i] for i in key_cand_idxs})
         closure = frozenset(closure_func(key_cand))
-        if any(key_cand - {m} not in keys or frozenset(closure_func(key_cand - {m})) == closure for m in key_cand):
+        if any(key_cand - {m} not in keys_closures or keys_closures[key_cand - {m}] == closure for m in key_cand):
             continue
 
-        keys.add(key_cand)
-        if reduce(frozenset.union, (closure_func(key_cand - {m}) for m in key_cand), key_cand) != closure:
-            yield key_cand
+        keys_closures[key_cand] = closure
+        saturated_premise = set(key_cand)
+        for m in key_cand:
+            saturated_premise |= keys_closures[key_cand-{m}]
 
-        if len(closure) == len(ground_set): continue
-        minidx = min(map(ground_set.index, key_cand))
-        stack.extend((key_cand | {ground_set[i]} for i in reversed(range(minidx))))
+        is_constrained = antimonotone_constraint_func is not None and not antimonotone_constraint_func(key_cand)
+        if saturated_premise != closure:
+            yield key_cand, closure if not is_constrained else attributes
+
+        if is_constrained or len(closure) == len(ground_set): continue
+        minidx = key_cand_idxs[-1]  # min(map(ground_set.index, key_cand))
+        to_add = list((i for i in reversed(range(minidx)) if ground_set[i] not in closure))
+        stack.extend((key_cand_idxs + (i,) for i in to_add))
+
+
+def iter_shortgens_for_closure(attributes: set[T], closure_func: Callable[[Iterable[T]], Iterable[T]]) -> Iterator[frozenset[T]]:
+    attr_closures = {attr: set(closure_func([attr])) for attr in attributes}
+
+    attributes = sorted(attributes, key=lambda attr: len(attr_closures[attr]), reverse=True)
+    shortgens_size_per_closure : dict[frozenset[T], int] = {frozenset(): 0}
+    yield frozenset()
+    queue: deque[tuple[int, ...]] = deque([(i,) for i in range(len(attributes))])
+    while queue:
+        descr_idxs = queue.popleft()
+        descr = {attributes[i] for i in descr_idxs}
+        descr_closure = frozenset(closure_func(descr))
+
+        if descr_closure in shortgens_size_per_closure and shortgens_size_per_closure[descr_closure] < len(descr):
+            continue
+
+        if descr_closure not in shortgens_size_per_closure:
+            shortgens_size_per_closure[descr_closure] = len(descr)
+
+        yield frozenset(descr)
+
+        queue.extend([descr_idxs + (i,) for i in range(max(descr_idxs) + 1, len(attributes))])

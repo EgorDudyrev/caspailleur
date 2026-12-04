@@ -186,3 +186,38 @@ class FormalContext:
 
     def __or__(self, other: Self) -> Self:
         return self.union(other)
+
+    def add_attribute(self, attribute: TAttribute, extent: set[TObject] = None):
+        extent = set() if extent is None else extent
+        if attribute in self.attributes:
+            assert self.extent({attribute}) == extent, f'Proposed attribute `{attribute}` already exists and has a different extent'
+
+        self.attributes.add(attribute)
+        self.incidence |= {(g, attribute) for g in extent}
+
+    def remove_attribute(self, attribute: TAttribute):
+        assert attribute in self.attributes, f'Proposed attribute `{attribute}` does not exist'
+
+        self.attributes.remove(attribute)
+        self.incidence -= {(g, attribute) for g in self.extent({attribute})}
+
+    def add_object(self, object_: TObject, intent: set[TAttribute] = None):
+        intent = set() if intent is None else intent
+        if object_ in self.objects:
+            assert self.intent({object_}) == intent, f'Proposed object `{object_}` already exists and has a different intent'
+
+        self.objects.add(object_)
+        self.incidence |= {(m, object_) for m in intent}
+
+    def remove_object(self, object_: TObject):
+        assert object_ in self.objects, f'Proposed object `{object_}` does not exist'
+
+        self.objects.remove(object_)
+        self.incidence -= {(object_, m) for m in self.intent({object_})}
+
+    def support(self, description: set[TAttribute] = None) -> int:
+        description = set() if description is None else description
+        return len(self.extent(description))
+
+    def frequency(self, description: set[TAttribute] = None) -> float:
+        return self.support(description)/len(self.objects)

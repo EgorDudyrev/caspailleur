@@ -1,6 +1,6 @@
 from functools import reduce
 from itertools import chain, combinations
-from typing import Iterable, Iterator, Union, Any, Sequence
+from typing import Iterable, Iterator, Union, Any, Sequence, TypeVar
 
 import deprecation
 from bitarray import frozenbitarray as fbarray, bitarray
@@ -8,10 +8,12 @@ from bitarray import frozenbitarray as fbarray, bitarray
 from caspailleur import io
 
 
+T = TypeVar('T')
+
 ################
 # Math notions #
 ################
-def powerset(iterable: Iterable[Any]) -> Iterable[frozenset[Any]]:
+def powerset(iterable: Iterable[T]) -> Iterable[frozenset[T]]:
     """Iterate through all subsets of elements of set `iterable`
 
     Examples
