@@ -5,9 +5,9 @@ from typing import Self
 
 FORMAL_CONTEXT_BACKEND_REGISTRY: dict[str, type['FormalContextBackend']] = dict()
 
-def register_formal_context_backend(key: str, safe: bool=True):
+def register_formal_context_backend(key: str):
     def decorator(cls):
-        assert not safe or key in FORMAL_CONTEXT_BACKEND_REGISTRY, f"FormalContext backend with {key=} is already registered"
+        assert key not in FORMAL_CONTEXT_BACKEND_REGISTRY, f"FormalContext backend with {key=} is already registered"
         FORMAL_CONTEXT_BACKEND_REGISTRY[key] = cls
         return cls
     return decorator
@@ -15,8 +15,9 @@ def register_formal_context_backend(key: str, safe: bool=True):
 
 class FormalContextBackend(ABC):
     def __init__(self, n_objects, n_attributes, incidence: Iterator[tuple[int, int]]):
-        assert max(g for g, m in incidence) < n_objects
-        assert max(m for g, m in incidence) < n_attributes
+        incidence = set(incidence)
+        assert max((g for g, m in incidence), default=-1) < n_objects
+        assert max((m for g, m in incidence), default=-1) < n_attributes
 
         self.incidence = incidence
 
@@ -112,6 +113,10 @@ class NaiveContextBackend(FormalContextBackend):
     @property
     def incidence(self) -> Iterator[tuple[int, int]]:
         return ((g, m) for g, m in self._incidence)
+
+    @incidence.setter
+    def incidence(self, value: Iterator[tuple[int, int]]):
+        self._incidence = set(map(tuple, value))
 
     #####################################################
     # Basic mathematical operations on a Formal Context #

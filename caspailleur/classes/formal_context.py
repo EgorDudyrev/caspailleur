@@ -1,7 +1,7 @@
 from collections.abc import Iterator, Callable
 from dataclasses import dataclass
 from functools import reduce
-from typing import TypeVar, Hashable, Self, TextIO, Union, Iterable, Literal
+from typing import TypeVar, Hashable, Self, TextIO, Union, Iterable, Literal, overload
 
 import pandas as pd
 from bitarray import bitarray
@@ -9,7 +9,7 @@ from bitarray import bitarray
 from caspailleur import io
 from caspailleur.algorithms.base_functions import powerset
 from caspailleur.registries import CLOSURE_ITERATOR_REGISTRY
-
+from classes.formal_context_backend import FormalContextBackend, FORMAL_CONTEXT_BACKEND_REGISTRY
 
 TObject = TypeVar("TObject", bound=Hashable)
 TAttribute = TypeVar("TAttribute", bound=Hashable)
@@ -21,16 +21,31 @@ class FormalContext:
             self,
             objects: set[TObject] = None,
             attributes: set[TAttribute] = None,
-            incidence: set[tuple[TObject, TAttribute]] = None
+            incidence: set[tuple[TObject, TAttribute]] = None,
+            backend: Union[type[FormalContextBackend], Literal[tuple(FORMAL_CONTEXT_BACKEND_REGISTRY)]] = 'Naive'
     ):
-        self.objects = set(objects) if objects is not None else set()
-        self.attributes = set(attributes) if attributes is not None else set()
+        self.backend: FormalContextBackend = backend
+
+        self._objects, self._attributes, self._incidence = [], [], set()
+        self._object_index_map, self._attribute_index_map = {}, {}
+        if objects is not None:
+            for g in objects: self.add_object(g)
+        if attributes is not None:
+            for m in attributes: self.add_attribute(m)
 
         self.incidence = incidence
 
     @property
+    def objects(self) -> set[TObject]:
+        return set(self._objects)
+
+    @property
+    def attributes(self) -> set[TAttribute]:
+        return set(self._attributes)
+
+    @property
     def incidence(self) -> set[tuple[TObject, TAttribute]]:
-        return self._incidence
+        return {(self._objects[g_i], self._attributes[m_i]) for g_i, m_i in self.backend.incidence}
 
     @incidence.setter
     def incidence(self, value):
@@ -39,32 +54,83 @@ class FormalContext:
         assert incidence_objects <= self.objects
         incidence_attributes = {m for g, m in value}
         assert incidence_attributes <= self.attributes
-        self._incidence = value
+
+        self.backend.incidence = {(self._object_index_map[g], self._attribute_index_map[m]) for g, m in value}
+
+    @property
+    def backend(self) -> FormalContextBackend:
+        return self._backend
+
+    @backend.setter
+    @overload
+    def backend(self, value: FormalContextBackend) -> None: ...
+
+    @backend.setter
+    @overload
+    def backend(self, value: type[FormalContextBackend]) -> None: ...
+
+    @backend.setter
+    @overload
+    def backend(self, value: Literal[tuple(FORMAL_CONTEXT_BACKEND_REGISTRY)]) -> None: ...
+
+    @backend.setter
+    def backend(self, value) -> None:
+        if hasattr(self, '_backend'):
+            n_objs = self.backend.n_objects
+            n_attrs = self.backend.n_attributes
+            existing_incidence = set(self.backend.incidence)
+        else:
+            n_objs, n_attrs, existing_incidence = 0, 0, set()
+
+        if isinstance(value, FormalContextBackend):
+            new_backend = value.__class__(n_objs, n_attrs, existing_incidence) if existing_incidence else value
+        elif isinstance(value, type) and issubclass(value, FormalContextBackend):
+            new_backend = value(n_objs, n_attrs, existing_incidence)
+        elif isinstance(value, str) and value in FORMAL_CONTEXT_BACKEND_REGISTRY:
+            new_backend = FORMAL_CONTEXT_BACKEND_REGISTRY[value](n_objs, n_attrs, existing_incidence)
+        else:
+            raise ValueError(f"FormalContext backend {value} is not supported.")
+
+        self._backend: FormalContextBackend = new_backend
+
+    def _idxs2attrs(self, indices: Iterable[int]) -> set[TAttribute]:
+        return {self._attributes[idx] for idx in indices}
+
+    def _attrs2idxs(self, attributes: Iterable[TAttribute]) -> set[int]:
+        return {self._attribute_index_map[attr] for attr in attributes}
+
+    def _idxs2objs(self, indices: Iterable[int]) -> set[TObject]:
+        return {self._objects[idx] for idx in indices}
+
+    def _objs2idxs(self, objects: Iterable[TObject]) -> set[int]:
+        return {self._object_index_map[g] for g in objects}
 
     #####################################################
     # Basic mathematical operations on a Formal Context #
     #####################################################
     def extent(self, description: set[TAttribute] = None) -> set[TObject]:
         description = set() if description is None else set(description)
-        return {g for g in self.objects if all((g, m) in self.incidence for m in description)}
+        return self._idxs2objs(self.backend.extent(self._attrs2idxs(description)))
 
     def intent(self, objects: set[TObject] = None) -> set[TAttribute]:
         objects = set() if objects is None else set(objects)
-        return {m for m in self.attributes if all((g, m) in self.incidence for g in objects)}
+        return self._idxs2attrs(self.backend.intent(self._objs2idxs(objects)))
 
     def attribute_closure(self, attributes: Iterable[TAttribute] = None) -> set[TAttribute]:
         attributes = set() if attributes is None else set(attributes)
-        return self.intent(self.extent(attributes))
+        return self._idxs2attrs(self.backend.attribute_closure(self._attrs2idxs(attributes)))
 
     def object_closure(self, objects: Iterable[TObject] = None) -> set[TObject]:
         objects = set() if objects is None else set(objects)
-        return self.extent(self.intent(objects))
+        return self._idxs2objs(self.backend.object_closure(self._objs2idxs(objects)))
 
     def project(self, attributes: Iterable[TAttribute]) -> Self:
-        attributes = set(attributes)
-        assert attributes <= self.attributes
+        attributes = list(attributes)
+        assert set(attributes) <= self.attributes
 
-        return self.__class__(self.objects, attributes, {(g, m) for g, m in self.incidence if m in attributes})
+        backend_proj = self.backend.project(self._attrs2idxs(attributes))
+        incidence_proj = {(self._objects[g], attributes[m]) for g, m in backend_proj.incidence}
+        return self.__class__(self.objects, list(attributes), incidence_proj, backend=backend_proj.__class__)
 
     def projection_chain(self, attributes_order: list[TAttribute] = None) -> Iterator[Self]:
         attributes_order = list(self.attributes) if attributes_order is None else attributes_order
@@ -202,7 +268,10 @@ class FormalContext:
         if attribute in self.attributes:
             assert self.extent({attribute}) == extent, f'Proposed attribute `{attribute}` already exists and has a different extent'
 
-        self.attributes.add(attribute)
+        if attribute not in self.attributes:
+            self._attributes.append(attribute)
+            self._attribute_index_map[attribute] = len(self._attributes)-1
+            self.backend.add_attribute()
         self.incidence |= {(g, attribute) for g in extent}
 
     def remove_attribute(self, attribute: TAttribute):
@@ -218,8 +287,12 @@ class FormalContext:
         if object_ in self.objects:
             assert self.intent({object_}) == intent, f'Proposed object `{object_}` already exists and has a different intent'
 
-        self.objects.add(object_)
-        self.incidence |= {(m, object_) for m in intent}
+        if object_ not in self.objects:
+            self._objects.append(object_)
+            self._object_index_map[object_] = len(self._objects)-1
+            self.backend.add_object()
+        #self.backend.incidence |= {(self._object_index_map[object_], self._attribute_index_map[m]) for m in intent}
+        self.incidence |= {(object_, m) for m in intent}
 
     def remove_object(self, object_: TObject):
         """Remove `object_` from the context together with all its incidence relations"""
