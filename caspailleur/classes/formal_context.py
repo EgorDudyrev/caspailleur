@@ -23,25 +23,41 @@ class FormalContext:
             attributes: set[TAttribute] = None,
             incidence: set[tuple[TObject, TAttribute]] = None
     ):
-        self.objects = objects if objects is not None else set()
-        self.attributes = attributes if attributes is not None else set()
-        self.incidence = incidence if incidence is not None else set()
+        self.objects = set(objects) if objects is not None else set()
+        self.attributes = set(attributes) if attributes is not None else set()
+
+        self.incidence = incidence
+
+    @property
+    def incidence(self) -> set[tuple[TObject, TAttribute]]:
+        return self._incidence
+
+    @incidence.setter
+    def incidence(self, value):
+        value = set() if value is None else set(map(tuple, value))
+        incidence_objects = {g for g, m in value}
+        assert incidence_objects <= self.objects
+        incidence_attributes = {m for g, m in value}
+        assert incidence_attributes <= self.attributes
+        self._incidence = value
 
     #####################################################
     # Basic mathematical operations on a Formal Context #
     #####################################################
-    def extent(self, description: set[TAttribute]) -> set[TObject]:
-        description = description if isinstance(description, set) else set(description)
+    def extent(self, description: set[TAttribute] = None) -> set[TObject]:
+        description = set() if description is None else set(description)
         return {g for g in self.objects if all((g, m) in self.incidence for m in description)}
 
-    def intent(self, objects: set[TObject]) -> set[TAttribute]:
-        objects = objects if isinstance(objects, set) else set(objects)
+    def intent(self, objects: set[TObject] = None) -> set[TAttribute]:
+        objects = set() if objects is None else set(objects)
         return {m for m in self.attributes if all((g, m) in self.incidence for g in objects)}
 
-    def attribute_closure(self, attributes: Iterable[TAttribute]) -> set[TAttribute]:
+    def attribute_closure(self, attributes: Iterable[TAttribute] = None) -> set[TAttribute]:
+        attributes = set() if attributes is None else set(attributes)
         return self.intent(self.extent(attributes))
 
-    def object_closure(self, objects: Iterable[TObject]) -> set[TObject]:
+    def object_closure(self, objects: Iterable[TObject] = None) -> set[TObject]:
+        objects = set() if objects is None else set(objects)
         return self.extent(self.intent(objects))
 
     def project(self, attributes: Iterable[TAttribute]) -> Self:
@@ -58,7 +74,6 @@ class FormalContext:
     ##########################
     # Input/output interface #
     ##########################
-
     @classmethod
     def from_pandas(cls, df: pd.DataFrame) -> Self:
         objects = set(df.index)
