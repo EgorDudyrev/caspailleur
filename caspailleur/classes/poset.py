@@ -265,10 +265,10 @@ class Poset:
             pos = {elem: (x, max_y - y) for elem, (x, y) in pos.items()}
         return {elem: (float(x), float(y)) for elem, (x, y) in pos.items()}
 
-    def draw(self, ax: plt.Axes = None, layout_type: Literal[tuple(LINE_LAYOUT_REGISTRY)] = 'odis-sugiyama', **draw_kwargs) -> None:
+    def draw(self, layout_type: Literal[tuple(LINE_LAYOUT_REGISTRY)] = 'odis-sugiyama',  ax: plt.Axes = None, **draw_kwargs) -> None:
         ax = plt.gca() if ax is None else ax
         graph = self.to_networkx()
-        pos = self.line_layout(layout_type=layout_type, smallest_on_top=False)
+        pos = self.line_layout(layout_type=layout_type, smallest_on_top=False) if 'pos' not in draw_kwargs else draw_kwargs.pop('pos')
         nx.draw(graph, pos=pos, ax=ax, with_labels=True, **draw_kwargs)
 
     @property

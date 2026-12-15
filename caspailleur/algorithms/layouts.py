@@ -231,37 +231,26 @@ def sofia_column_layout(
     return {el: (xpos_final[idx], y_positions[idx]) for el, idx in nodes_idx_map.items()}
 
 
-@register_line_layout('odis-dimdraw')
-def dimdraw_layout(nodes: set[T], edges: set[tuple[T, T]]) -> dict[T, tuple[float, float]]:
+def odis_layout(nodes: set[T], edges: set[tuple[T, T]], algorithm: str) -> dict[T, tuple[float, float]]:
     try:
         import odis
     except ImportError:
-        raise ImportError('odis-dimdraw layout is computed using `odis` python package. '
+        raise ImportError(f'odis-{algorithm} layout is computed using `odis` python package. '
                           'You can install it using `pip install odis-python`.')
 
     nodes = list(nodes)
     nodes_idxs = {node: idx for idx, node in enumerate(nodes)}
     poset = odis.Poset(list(map(str, nodes)), [(nodes_idxs[b], nodes_idxs[a]) for a, b in edges])
-    drawing = poset.draw("dimdraw")
+    drawing = poset.draw(algorithm)
 
     str_to_nodes = {str(node): node for node in nodes}
     layout = {str_to_nodes[node_data.object_labels[0]]: (node_data.x, node_data.y) for node_data in drawing.nodes}
     return layout
 
+@register_line_layout('odis-dimdraw')
+def odis_dimdraw_layout(nodes: set[T], edges: set[tuple[T, T]]) -> dict[T, tuple[float, float]]:
+    return odis_layout(nodes, edges, 'dimdraw')
 
 @register_line_layout('odis-sugiyama')
-def sugiyama_layout(nodes: set[T], edges: set[tuple[T, T]]) -> dict[T, tuple[float, float]]:
-    try:
-        import odis
-    except ImportError:
-        raise ImportError('odis-sugiyama layout is computed using `odis` python package. '
-                          'You can install it using `pip install odis-python`.')
-
-    nodes = list(nodes)
-    nodes_idxs = {node: idx for idx, node in enumerate(nodes)}
-    poset = odis.Poset(list(map(str, nodes)), [(nodes_idxs[b], nodes_idxs[a]) for a, b in edges])
-    drawing = poset.draw("sugiyama")
-
-    str_to_nodes = {str(node): node for node in nodes}
-    layout = {str_to_nodes[node_data.object_labels[0]]: (node_data.x, node_data.y) for node_data in drawing.nodes}
-    return layout
+def odis_sugiyama_layout(nodes: set[T], edges: set[tuple[T, T]]) -> dict[T, tuple[float, float]]:
+    return odis_layout(nodes, edges, 'sugiyama')
