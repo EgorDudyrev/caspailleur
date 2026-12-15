@@ -15,6 +15,24 @@ Concept = NamedTuple('FormalConcept', [('extent', frozenset[TObject]), ('intent'
 
 
 class ConceptLattice(Poset):
+    ##########################################################
+    # Connections to Formal Context and Implicational System #
+    ##########################################################
+    def context(self, use_tqdm: bool = False) -> FormalContext:
+        objects = set(self.max().extent)
+        attributes = set(self.min().intent)
+
+        incidence = set()
+        # TODO: Optimise the context construction
+        for concept in tqdm(self, total=len(self), disable=not use_tqdm, unit_scale=True, desc='Iterate concepts'):
+            for object_ in concept.extent:
+                for attribute in concept.intent:
+                    incidence.add((object_, attribute))
+        return FormalContext(objects, attributes, incidence)
+
+    ###################
+    # Other functions #
+    ###################
     @classmethod
     def from_context(cls, context: FormalContext, algorithm: tuple(CLOSURE_ITERATOR_REGISTRY) = 'CbO-FW', use_tqdm: bool = False):
         algo_func = CLOSURE_ITERATOR_REGISTRY[algorithm]
