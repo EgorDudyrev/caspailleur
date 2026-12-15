@@ -138,6 +138,15 @@ class FormalContext:
         projection_chain = (self.project(attributes_order[:i]) for i in range(len(attributes_order)))
         return projection_chain
 
+
+    #####################################################
+    # Connections with Concept Lattice and Implications #
+    #####################################################
+    def lattice(self, algorithm: str = 'CbO-FW', use_tqdm: bool = False) -> 'ConceptLattice':
+        from caspailleur import ConceptLattice
+        return ConceptLattice.from_context(self, algorithm=algorithm, use_tqdm=use_tqdm)
+
+
     ##########################
     # Input/output interface #
     ##########################

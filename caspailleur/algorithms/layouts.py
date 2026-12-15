@@ -240,7 +240,7 @@ def odis_layout(nodes: set[T], edges: set[tuple[T, T]], algorithm: str) -> dict[
 
     nodes = list(nodes)
     nodes_idxs = {node: idx for idx, node in enumerate(nodes)}
-    poset = odis.Poset(list(map(str, nodes)), [(nodes_idxs[b], nodes_idxs[a]) for a, b in edges])
+    poset = odis.Poset(list(map(str, nodes)), [(nodes_idxs[a], nodes_idxs[b]) for a, b in edges])
     drawing = poset.draw(algorithm)
 
     str_to_nodes = {str(node): node for node in nodes}

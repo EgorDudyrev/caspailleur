@@ -262,14 +262,16 @@ class Poset:
 
         if smallest_on_top:
             max_y = max(y for _, (_, y) in pos.items())
+            self.min()
             pos = {elem: (x, max_y - y) for elem, (x, y) in pos.items()}
         return {elem: (float(x), float(y)) for elem, (x, y) in pos.items()}
 
     def draw(self, layout_type: Literal[tuple(LINE_LAYOUT_REGISTRY)] = 'odis-sugiyama',  ax: plt.Axes = None, **draw_kwargs) -> None:
         ax = plt.gca() if ax is None else ax
         graph = self.to_networkx()
-        pos = self.line_layout(layout_type=layout_type, smallest_on_top=False) if 'pos' not in draw_kwargs else draw_kwargs.pop('pos')
-        nx.draw(graph, pos=pos, ax=ax, with_labels=True, **draw_kwargs)
+        if 'pos' not in draw_kwargs:
+            draw_kwargs['pos'] = self.line_layout(layout_type=layout_type, smallest_on_top=False)
+        nx.draw(graph, ax=ax, with_labels=True, **draw_kwargs)
 
     @property
     def measures(self):# -> dict[tuple(POSET_MEASURE_REGISTRY), PosetMeasureProtocol]:
