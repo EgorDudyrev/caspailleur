@@ -9,7 +9,8 @@ from bitarray import bitarray
 from caspailleur import io
 from caspailleur.algorithms.base_functions import powerset
 from caspailleur.registries import CLOSURE_ITERATOR_REGISTRY
-from classes.formal_context_backend import FormalContextBackend, FORMAL_CONTEXT_BACKEND_REGISTRY
+from caspailleur.classes.formal_context_backend import FormalContextBackend, FORMAL_CONTEXT_BACKEND_REGISTRY
+from caspailleur import fca_repo
 
 TObject = TypeVar("TObject", bound=Hashable)
 TAttribute = TypeVar("TAttribute", bound=Hashable)
@@ -211,7 +212,7 @@ class FormalContext:
 
     @classmethod
     def from_fca_repo(cls, context_name: str) -> Self:
-        return cls.from_pandas(io.from_fca_repo(context_name)[0])
+        return fca_repo.fetch_context(context_name)[0]
 
     @classmethod
     def read_csv(cls, filename: str, **kwargs) -> Self:
