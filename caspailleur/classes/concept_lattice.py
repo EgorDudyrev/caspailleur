@@ -1,10 +1,11 @@
 from collections.abc import Hashable
-from typing import NamedTuple, TypeVar, Literal
+from typing import NamedTuple, TypeVar, Literal, Iterable
 
 from matplotlib import pyplot as plt
 
 from caspailleur.classes.poset import Poset
 from caspailleur.classes.formal_context import FormalContext
+from caspailleur.classes.implicational_system import ImplicationalSystem
 from caspailleur.registries import CLOSURE_ITERATOR_REGISTRY, LINE_LAYOUT_REGISTRY
 
 from tqdm.notebook import tqdm
@@ -30,6 +31,9 @@ class ConceptLattice(Poset):
                     incidence.add((object_, attribute))
         return FormalContext(objects, attributes, incidence)
 
+    def implications(self, domain: Literal['objects', 'attributes'] = 'attributes', use_tqdm: bool = False) -> ImplicationalSystem:
+        return ImplicationalSystem.from_concept_lattice(self, domain, use_tqdm=use_tqdm)
+
     ###################
     # Other functions #
     ###################
@@ -49,6 +53,59 @@ class ConceptLattice(Poset):
     @property
     def extents(self) -> Poset:
         return self.__class__({c.extent for c in self}, {(c_small.extent, c_big.extent) for (c_small, c_big) in self.leq_order} )
+
+    def extent(self, description: set[TAttribute]) -> set[TObject]:
+        assert description.issubset(self.attributes)
+
+        concepts_to_meet = [self.attribute_concept(m) for m in description]
+        meet = self.infimum(*concepts_to_meet)
+        return meet.extent
+
+    def intent(self, objects: set[TObject]) -> set[TAttribute]:
+        assert objects.issubset(self.objects)
+
+        concepts_to_join = [self.object_concept(g) for g in objects]
+        join = self.supremum(*concepts_to_join)
+        return join.intent
+
+    def object_closure(self, objects: Iterable[TObject] = None) -> set[TObject]:
+        objects = set() if objects is None else set(objects)
+        return min([c for c in self if objects <= c.extent], key=lambda c: len(c.extent)).extent
+
+    def attribute_closure(self, attributes: Iterable[TAttribute]) -> set[TAttribute]:
+        attributes = set() if attributes is None else set(attributes)
+        return min([c for c in self if attributes <= c.intent], key=lambda c: len(c.intent)).intent
+
+    @property
+    def objects(self) -> set[TObject]:
+        return self.max().extent
+
+    @property
+    def attributes(self) -> set[TAttribute]:
+        return self.min().intent
+
+    def object_concept(self, object_: TObject) -> Concept:
+        # TODO: optimise (a lot)
+        return min([c for c in self if object_ in c.extent], key=lambda c: len(c.extent))
+
+    def attribute_concept(self, attribute: TAttribute) -> Concept:
+        # TODO: optimise (a lot)
+        return min([c for c in self if attribute in c.intent], key=lambda c: len(c.intent))
+
+    @property
+    def object_concepts(self) -> dict[TObject, Concept]:
+        return {g: self.object_concept(g) for g in self.objects}
+
+    @property
+    def attribute_concepts(self) -> dict[TAttribute, Concept]:
+        # TODO: optimise (a lot)
+        return {m: self.attribute_concept(m) for m in self.attributes}
+
+    @property
+    def OAPoset(self) -> Poset:
+        concepts = set(self.object_concepts.values()) | set(self.attribute_concepts.values())
+        return Poset.from_functional_order(concepts, leq_func=lambda a,b: a.extent <= b.extent)
+
 
     def reduced_extent(self, concept: Concept) -> set[TObject]:
         red_extent = concept.extent

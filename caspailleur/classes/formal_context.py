@@ -146,6 +146,16 @@ class FormalContext:
         from caspailleur import ConceptLattice
         return ConceptLattice.from_context(self, algorithm=algorithm, use_tqdm=use_tqdm)
 
+    def implications(
+            self, domain: Literal['objects', 'attributes'] = 'attributes', algorithm: str = None,
+            use_tqdm: bool = False
+    ):
+        from caspailleur import ImplicationalSystem
+        if domain == 'attributes':
+            return ImplicationalSystem.from_context(self, min_support=0, use_tqdm=use_tqdm)
+        if domain == 'objects':
+            return ImplicationalSystem.from_context(self.T, min_support=0, use_tqdm=use_tqdm)
+        raise ValueError(f"Domain {domain} is not supported. Possible domains: 'attributes', 'objects'.")
 
     ##########################
     # Input/output interface #
