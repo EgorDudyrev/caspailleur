@@ -52,6 +52,69 @@ class ImplicationalSystem:
             unit_implications.append((premise, unit_conclusion))
         return unit_implications
 
+    #########################################
+    # Connection with contexts and lattices #
+    #########################################
+    def lattice(self, algorithm='CbO-FW', use_tqdm=False):
+        from caspailleur import Poset
+        closures = list(tqdm(self.iterate_closures(algorithm=algorithm), desc='Iterate closures', disable=not use_tqdm))
+        return Poset.from_subsets(closures, use_tqdm=use_tqdm)
+
+    @classmethod
+    def from_context(
+            cls, context: FormalContext,
+            domain: Literal['attributes', 'objects'] = 'attributes',
+            min_support: Union[int, float] = 0,
+            use_tqdm: bool = False,
+    ) -> Self:
+        min_support = int(min_support * len(context.objects)) if 0 < min_support < 1 else min_support
+
+        if domain == 'attributes':
+            elements = list(context.attributes)
+            closure_func = context.attribute_closure
+        elif domain == 'objects':
+            elements = list(context.objects)
+            closure_func = context.object_closure
+        else:
+            raise ValueError(f'Unknown domain: {domain}. Possible domains: "attributes", "objects"')
+
+        if min_support and domain=='attributes':
+            support_constraint = lambda description: context.support(description) >= min_support
+        else:
+            support_constraint = None
+
+        impls_iterator = tqdm(iter_proper_premises_for_closure(
+            elements, closure_func, antimonotone_constraint_func=support_constraint),
+            disable=not use_tqdm, desc='Mine proper premises')
+        implications = {ppremise: conclusion - ppremise for ppremise, conclusion in impls_iterator}
+        return cls(implications, attributes_list=list(elements))
+
+
+    @classmethod
+    def from_concept_lattice(
+            cls, lattice: 'ConceptLattice',
+            domain: Literal['attributes', 'objects'] = 'attributes',
+            use_tqdm: bool = False,
+    ) -> Self:
+        if domain == 'attributes':
+            elements = list(lattice.attributes)
+            closure_func = lattice.attribute_closure
+        elif domain == 'objects':
+            elements = list(lattice.objects)
+            closure_func = lattice.object_closure
+        else:
+            raise ValueError(f'Unknown domain: {domain}. Possible domains: "attributes", "objects"')
+
+        impls_iterator = tqdm(iter_proper_premises_for_closure(
+            elements, closure_func),
+            disable=not use_tqdm, desc='Mine proper premises', unit_scale=True)
+        implications = {ppremise: conclusion - ppremise for ppremise, conclusion in impls_iterator}
+        return cls(implications, attributes_list=elements)
+
+
+    ########################
+    # Backend manipulation #
+    ########################
     @property
     def backend(self) -> ImplicationalSystemBackend:
         return self._backend
@@ -187,37 +250,6 @@ class ImplicationalSystem:
         self._attributes_order.pop(idx)
         self._attribute_index_map.pop(attr)
         self.backend.remove_attribute(idx)
-
-
-    @classmethod
-    def from_context(
-            cls, context: FormalContext, min_support: Union[int, float] = 0,
-            use_tqdm: bool = False,
-    ) -> Self:
-        min_support = int(min_support * len(context.objects)) if 0 < min_support < 1 else min_support
-
-        attributes = list(context.attributes)
-        attr_extents = context.to_attribute_extents_ba(attributes_order=list(attributes))
-        def closure_func(description):
-            extent = attr_extents[0] | ~attr_extents[0]
-            for i in description:
-                extent = extent & attr_extents[i]
-            return {i for i, aextent in enumerate(attr_extents) if basubset(extent, aextent)}
-
-        def support_constraint(description):
-            if min_support == 0: return True
-            extent = attr_extents[0] | ~attr_extents[0]
-            for i in description:
-                extent = extent & attr_extents[i]
-            return extent.count() >= min_support
-
-        impls_iterator = tqdm(iter_proper_premises_for_closure(
-            set(range(len(attributes))), closure_func, antimonotone_constraint_func=support_constraint),
-                                  disable=not use_tqdm, desc='Mine proper premises')
-        implications = {frozenset(map(attributes.__getitem__, ppremise)):
-                            frozenset(map(attributes.__getitem__, conclusion - ppremise))
-                        for ppremise, conclusion in impls_iterator}
-        return cls(implications, attributes_list=list(context.attributes))
 
     def union(self, other: Self) -> Self:
         copy = deepcopy(self)
