@@ -100,12 +100,15 @@ def is_minimal_generator(description: Iterable[T], closure_func: Callable[[Itera
 def is_smallest_generator(description: Iterable[T], closure_func: Callable[[Iterable[T]], Iterable[T]]) -> bool:
     """Also known as Passkey and Minimum generator"""
     description = set(description)
+    if not description:
+        return True
+
     if not is_minimal_generator(description, closure_func):
         return False
 
     closure_ = set(closure_func(description))
     for passkey_cand in combinations(closure_, len(description)-1):
-        if set(closure_func(passkey_cand)) == description:
+        if set(closure_func(passkey_cand)) == closure_:
             return False
     return True
 
